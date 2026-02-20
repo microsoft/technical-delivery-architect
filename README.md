@@ -38,8 +38,8 @@ You also need:
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/jrubiosainz/demo-prep-assistant.git
-cd demo-prep-assistant
+git clone https://github.com/microsoft/technical-delivery-architect.git
+cd technical-delivery-architect
 ```
 
 ### 2. Install dependencies
@@ -150,7 +150,7 @@ Same as `npm start` but passes the `--dev` flag to Electron for debugging.
 ## Project Structure
 
 ```
-demo-prep-assistant/
+technical-delivery-architect/
 ├── main.js                    # Electron main process — window + IPC
 ├── preload.js                 # Secure bridge (contextBridge) for renderer
 ├── server.js                  # Express API server (started by Electron)
