@@ -1,0 +1,142 @@
+<mxfile host="app.diagrams.net" modified="2026-03-18T00:00:00.000Z" agent="Technical Delivery Architect" version="24.0.0" type="device">
+  <diagram name="Solution Architecture" id="solution-arch">
+    <mxGraphModel dx="1422" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="title" value="Technical Delivery Architect — Solution Architecture" style="text;html=1;fontSize=18;fontStyle=1;fillColor=none;strokeColor=none;fontColor=#1a1a2e;align=center;" vertex="1" parent="1">
+          <mxGeometry x="234" y="10" width="700" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="user" value="Technical&#xa;Architect" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Users}};" vertex="1" parent="1">
+          <mxGeometry x="30" y="330" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="electron-box" value="Electron Desktop Application" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;dashed=0;fontSize=14;fontStyle=1;verticalAlign=top;spacingTop=8;arcSize=6;" vertex="1" parent="1">
+          <mxGeometry x="150" y="60" width="430" height="660" as="geometry"/>
+        </mxCell>
+        <mxCell id="renderer-box" value="Renderer Process (Chromium)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;dashed=1;fontSize=12;fontStyle=1;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="170" y="100" width="390" height="260" as="geometry"/>
+        </mxCell>
+        <mxCell id="ui-meetings" value="Meeting&#xa;List &amp; Search" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;fontStyle=0;" vertex="1" parent="1">
+          <mxGeometry x="190" y="140" width="100" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="ui-transcript" value="Transcript&#xa;Viewer" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;fontStyle=0;" vertex="1" parent="1">
+          <mxGeometry x="310" y="140" width="100" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="ui-plan" value="Plan Report&#xa;(Markdown)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;fontStyle=0;" vertex="1" parent="1">
+          <mxGeometry x="430" y="140" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="ui-drawio" value="Draw.io Diagram&#xa;Renderer (iframes)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontStyle=0;" vertex="1" parent="1">
+          <mxGeometry x="190" y="220" width="160" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="ui-export" value="PDF &amp; Markdown&#xa;Export" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontStyle=0;" vertex="1" parent="1">
+          <mxGeometry x="380" y="220" width="160" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="preload" value="Preload Bridge&#xa;(contextBridge / IPC)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="230" y="295" width="260" height="35" as="geometry"/>
+        </mxCell>
+        <mxCell id="main-box" value="Main Process (Node.js)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;dashed=1;fontSize=12;fontStyle=1;verticalAlign=top;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="170" y="380" width="390" height="320" as="geometry"/>
+        </mxCell>
+        <mxCell id="express" value="Express.js&#xa;Server" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=11;image={{icon:App Services}};" vertex="1" parent="1">
+          <mxGeometry x="190" y="430" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="copilot" value="GitHub Copilot&#xa;SDK" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=11;image={{icon:Azure OpenAI}};" vertex="1" parent="1">
+          <mxGeometry x="330" y="430" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="offscreen" value="Offscreen&#xa;BrowserWindow&#xa;(Diagram Capture)" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=10;image={{icon:Browser}};" vertex="1" parent="1">
+          <mxGeometry x="470" y="430" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="auth" value="MSAL Auth&#xa;(Azure CLI)" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=11;image={{icon:App Registrations}};" vertex="1" parent="1">
+          <mxGeometry x="190" y="570" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="drawio-lib" value="Draw.io Helper&#xa;(pako + URL builder)" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=10;image={{icon:Templates}};" vertex="1" parent="1">
+          <mxGeometry x="330" y="570" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="icons-lib" value="Azure Icons&#xa;Registry (SVG)" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=10;image={{icon:Application Insights}};" vertex="1" parent="1">
+          <mxGeometry x="470" y="570" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="ext-box" value="External Services &amp; MCPs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e6f2ff;strokeColor=#4a90d9;dashed=0;fontSize=14;fontStyle=1;verticalAlign=top;spacingTop=8;arcSize=6;" vertex="1" parent="1">
+          <mxGeometry x="680" y="60" width="440" height="660" as="geometry"/>
+        </mxCell>
+        <mxCell id="workiq" value="Work IQ MCP" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Cognitive Services}};" vertex="1" parent="1">
+          <mxGeometry x="720" y="140" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="workiq-label" value="Meetings, Transcripts,&#xa;Calendar Queries" style="text;html=1;fontSize=10;fontStyle=0;fillColor=none;strokeColor=none;fontColor=#333333;align=left;" vertex="1" parent="1">
+          <mxGeometry x="800" y="148" width="140" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="graph" value="Microsoft&#xa;Graph API" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Resource Graph Explorer}};" vertex="1" parent="1">
+          <mxGeometry x="720" y="270" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="graph-label" value="Teams meetings, user&#xa;profiles, OneDrive" style="text;html=1;fontSize=10;fontStyle=0;fillColor=none;strokeColor=none;fontColor=#333333;align=left;" vertex="1" parent="1">
+          <mxGeometry x="800" y="278" width="140" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="llm" value="GitHub Copilot&#xa;LLM" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Azure OpenAI}};" vertex="1" parent="1">
+          <mxGeometry x="720" y="400" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="llm-label" value="Plan generation via&#xa;streaming SSE" style="text;html=1;fontSize=10;fontStyle=0;fillColor=none;strokeColor=none;fontColor=#333333;align=left;" vertex="1" parent="1">
+          <mxGeometry x="800" y="408" width="140" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="drawio-viewer" value="Draw.io&#xa;Viewer" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Static Apps}};" vertex="1" parent="1">
+          <mxGeometry x="720" y="530" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="drawio-label" value="viewer.diagrams.net&#xa;SVG Rendering" style="text;html=1;fontSize=10;fontStyle=0;fillColor=none;strokeColor=none;fontColor=#333333;align=left;" vertex="1" parent="1">
+          <mxGeometry x="800" y="538" width="140" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="pricing" value="Azure Retail&#xa;Pricing API" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Cost Export}};" vertex="1" parent="1">
+          <mxGeometry x="980" y="270" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="entra" value="Microsoft&#xa;Entra ID" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Entra ID Protection}};" vertex="1" parent="1">
+          <mxGeometry x="980" y="400" width="64" height="64" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-user-electron" value="Uses" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=10;fontColor=#666;" edge="1" source="user" target="renderer-box" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-renderer-preload" value="electronAPI" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=9;fontColor=#b85450;dashed=1;" edge="1" source="ui-export" target="preload" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-preload-offscreen" value="IPC: drawio:export-png" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=9;fontColor=#b85450;dashed=1;" edge="1" source="preload" target="offscreen" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-offscreen-drawio" value="loadURL + capturePage" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=9;fontColor=#333;" edge="1" source="offscreen" target="drawio-viewer" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-express-workiq" value="MCP Queries" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=10;fontColor=#333;" edge="1" source="express" target="workiq" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-workiq-graph" value="Delegates" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=10;fontColor=#666;" edge="1" source="workiq" target="graph" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-express-copilot" value="SSE Stream" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=10;fontColor=#333;" edge="1" source="copilot" target="llm" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-express-drawio" value="Resolve icons&#xa;&amp; encode XML" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=9;fontColor=#333;" edge="1" source="express" target="drawio-lib" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-drawio-icons" value="{{icon:Name}} → SVG" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=9;fontColor=#333;" edge="1" source="drawio-lib" target="icons-lib" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-ui-drawio-viewer" value="iframe src" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=9;fontColor=#333;" edge="1" source="ui-drawio" target="drawio-viewer" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-auth-entra" value="OAuth 2.0 / MSAL" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=10;fontColor=#333;" edge="1" source="auth" target="entra" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-express-pricing" value="Cost Validation" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=10;fontColor=#333;" edge="1" source="express" target="pricing" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="output-pdf" value="PDF" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:File}};" vertex="1" parent="1">
+          <mxGeometry x="30" y="180" width="50" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="output-md" value="Markdown" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Cost Export}};" vertex="1" parent="1">
+          <mxGeometry x="30" y="480" width="50" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-export-pdf" value="html2pdf.js" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=9;fontColor=#666;" edge="1" source="ui-export" target="output-pdf" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-export-md" value="Blob download" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;fontSize=9;fontColor=#666;" edge="1" source="ui-export" target="output-md" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getAuthStatus: () => ipcRenderer.invoke("auth:status"),
   login: () => ipcRenderer.invoke("auth:login"),
   logout: () => ipcRenderer.invoke("auth:logout"),
+  exportDiagramPng: (viewerUrl) =>
+    ipcRenderer.invoke("drawio:export-png", { viewerUrl }),
 });

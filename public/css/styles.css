@@ -215,7 +215,82 @@ body[data-theme="dark"] .theme-toggle {
   font-family: "Segoe UI", sans-serif;
 }
 
-/* Parsed VTT lines */
+/* Chat-style transcript */
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+}
+
+.chat-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 4px 2px;
+}
+
+.chat-msg.chat-continuation {
+  padding-top: 0;
+}
+
+.chat-avatar {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  letter-spacing: 0.5px;
+  margin-top: 2px;
+}
+
+.chat-avatar-spacer {
+  flex-shrink: 0;
+  width: 34px;
+}
+
+.chat-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-speaker {
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 2px;
+  line-height: 1.3;
+}
+
+.chat-time {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-left: 6px;
+}
+
+.chat-bubble {
+  display: inline-block;
+  background: linear-gradient(160deg, rgba(255,255,255,0.82), rgba(240,244,255,0.86));
+  border: 1px solid var(--border);
+  border-radius: 4px 14px 14px 14px;
+  padding: 8px 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  max-width: 85%;
+  word-break: break-word;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.chat-continuation .chat-bubble {
+  border-radius: 4px 14px 14px 14px;
+}
+
+/* Legacy vtt-block (kept for backward compat) */
 .vtt-block {
   margin-bottom: 16px;
   padding: 12px 16px;
@@ -299,6 +374,90 @@ body[data-theme="dark"] .theme-toggle {
 .sidebar-header h2 {
   font-size: 16px;
   font-weight: 600;
+}
+
+.sidebar-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-search {
+  padding: 8px 20px 4px;
+  display: flex;
+  gap: 6px;
+}
+
+.meeting-search {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.meeting-search:hover,
+.meeting-search:focus {
+  border-color: var(--brand);
+}
+
+.meeting-search::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.7;
+}
+
+.btn-search {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--brand);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.btn-search:hover {
+  background: var(--brand-hover, #106ebe);
+}
+
+.meeting-filter {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%239e9da6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  padding-right: 22px;
+}
+
+.meeting-filter:hover,
+.meeting-filter:focus {
+  border-color: var(--brand);
+}
+
+.meeting-filter option {
+  background: var(--surface);
+  color: var(--text-primary);
 }
 
 .btn-refresh {
@@ -766,6 +925,47 @@ body[data-theme="dark"] .theme-toggle {
   flex-shrink: 0;
 }
 
+.btn-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px;
+  background: var(--surface);
+  color: var(--brand);
+  border: 1.5px solid var(--brand);
+  border-radius: var(--radius);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.btn-download:hover {
+  background: var(--brand);
+  color: #fff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 120, 212, 0.3);
+}
+
+.btn-download:active {
+  transform: translateY(0);
+}
+
+.btn-download.hidden {
+  display: none;
+}
+
+.download-group {
+  display: flex;
+  gap: 6px;
+}
+
+.download-group.hidden {
+  display: none;
+}
+
 /* ===================== TAB PANES ===================== */
 .tab-pane.hidden {
   display: none !important;
@@ -893,31 +1093,96 @@ body[data-theme="dark"] .theme-toggle {
   color: inherit;
 }
 
-.plan-body .mermaid {
+.plan-body .drawio-diagram {
   background: linear-gradient(150deg, rgba(255,255,255,0.82), rgba(246,247,255,0.8));
   backdrop-filter: var(--glass-blur);
-  padding: 20px;
+  padding: 0;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   margin: 20px 0;
   text-align: center;
-  overflow-x: auto;
+  overflow: hidden;
   box-shadow: var(--shadow-sm);
 }
 
-.plan-body .mermaid-rendered {
+.plan-body .drawio-rendered {
   border-color: rgba(79, 180, 255, 0.35);
   background: linear-gradient(160deg, rgba(255,255,255,0.9), rgba(236,243,255,0.86));
 }
 
-.plan-body .mermaid-error {
+.plan-body .drawio-render-error {
   border-color: rgba(255, 182, 147, 0.5);
   background: linear-gradient(160deg, rgba(255,247,243,0.9), rgba(255,241,231,0.86));
+  padding: 20px;
 }
 
-.plan-body .mermaid svg {
-  max-width: 100%;
-  height: auto;
+.plan-body .drawio-error {
+  color: #c44;
+  padding: 16px;
+  font-size: 13px;
+}
+
+.plan-body .drawio-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.plan-body .drawio-iframe {
+  width: 100%;
+  height: 480px;
+  border: none;
+  background: #fff;
+}
+
+.plan-body .drawio-actions {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+  background: rgba(0,0,0,0.02);
+  border-top: 1px solid var(--border);
+  justify-content: flex-end;
+}
+
+.plan-body .drawio-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+  text-decoration: none;
+  transition: all 0.18s ease;
+  cursor: pointer;
+}
+
+.plan-body .drawio-btn-edit {
+  color: #fff;
+  background: var(--brand);
+}
+
+.plan-body .drawio-btn-edit:hover {
+  background: var(--brand-dark);
+}
+
+.plan-body .drawio-btn-view {
+  color: var(--text-primary);
+  background: rgba(0,0,0,0.05);
+  border: 1px solid var(--border);
+}
+
+.plan-body .drawio-btn-view:hover {
+  background: rgba(0,0,0,0.08);
+}
+
+.plan-body .drawio-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px;
+  color: var(--text-secondary);
+  font-size: 13px;
 }
 
 .plan-body strong {
@@ -937,6 +1202,60 @@ body[data-theme="dark"] .theme-toggle {
   background: #fde7e9;
   border-radius: var(--radius);
   margin: 16px 0;
+}
+
+/* Cost validation badges & banner */
+.cost-validation-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  margin: 12px 0 4px;
+}
+
+.cost-validating {
+  background: var(--brand-light);
+  color: var(--brand);
+}
+
+.cost-success {
+  background: #e6f4ea;
+  color: #1e7e34;
+  border: 1px solid #b7e1c4;
+}
+
+.cost-error {
+  background: #fff3cd;
+  color: #856404;
+  border: 1px solid #ffeeba;
+}
+
+.cost-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.cost-validated {
+  background: #e6f4ea;
+  color: #1e7e34;
+}
+
+.cost-not-found {
+  background: #fff3cd;
+  color: #856404;
+}
+
+.cost-badge-error {
+  background: #fde7e9;
+  color: #a4262c;
 }
 
 .plan-error h3 {
@@ -960,6 +1279,16 @@ body[data-theme="dark"] .sidebar {
 
 body[data-theme="dark"] .sidebar-header {
   border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+body[data-theme="dark"] .meeting-filter {
+  background-color: #232329;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+body[data-theme="dark"] .meeting-filter option {
+  background: #232329;
+  color: #f0eff4;
 }
 
 /* --- Day header --- */
@@ -1002,6 +1331,13 @@ body[data-theme="dark"] .slot-meeting.active {
 
 body[data-theme="dark"] .time-slot {
   border-bottom-color: rgba(255, 255, 255, 0.04);
+}
+
+/* --- Chat transcript bubbles (dark) --- */
+body[data-theme="dark"] .chat-bubble {
+  background: #1e1e24;
+  border-color: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 /* --- VTT transcript blocks --- */
@@ -1142,25 +1478,68 @@ body[data-theme="dark"] .plan-body hr {
   border-top-color: rgba(255, 255, 255, 0.06);
 }
 
-/* --- Mermaid diagram containers (dark) --- */
-body[data-theme="dark"] .plan-body .mermaid {
+/* --- Draw.io diagram containers (dark) --- */
+body[data-theme="dark"] .plan-body .drawio-diagram {
   background: #1a1a20;
   border-color: rgba(255, 255, 255, 0.06);
 }
 
-body[data-theme="dark"] .plan-body .mermaid-rendered {
+body[data-theme="dark"] .plan-body .drawio-rendered {
   background: #1a1a20;
   border-color: rgba(96, 165, 250, 0.24);
 }
 
-body[data-theme="dark"] .plan-body .mermaid-error {
+body[data-theme="dark"] .plan-body .drawio-render-error {
   background: rgba(164, 38, 44, 0.10);
   border-color: rgba(255, 138, 138, 0.24);
+}
+
+body[data-theme="dark"] .plan-body .drawio-iframe {
+  background: #1e1e24;
+}
+
+body[data-theme="dark"] .plan-body .drawio-actions {
+  background: rgba(255,255,255,0.03);
+  border-top-color: rgba(255,255,255,0.06);
+}
+
+body[data-theme="dark"] .plan-body .drawio-btn-view {
+  color: var(--text-primary);
+  background: rgba(255,255,255,0.06);
+  border-color: rgba(255,255,255,0.1);
 }
 
 /* --- Plan error --- */
 body[data-theme="dark"] .plan-error {
   background: rgba(164, 38, 44, 0.16);
+  color: #ff8a8a;
+}
+
+/* --- Cost validation (dark) --- */
+body[data-theme="dark"] .cost-success {
+  background: rgba(30, 126, 52, 0.16);
+  color: #6ee06e;
+  border-color: rgba(30, 126, 52, 0.28);
+}
+
+body[data-theme="dark"] .cost-error {
+  background: rgba(133, 100, 4, 0.16);
+  color: #ffd866;
+  border-color: rgba(133, 100, 4, 0.28);
+}
+
+body[data-theme="dark"] .cost-validated {
+  background: rgba(30, 126, 52, 0.18);
+  color: #6ee06e;
+}
+
+body[data-theme="dark"] .cost-not-found {
+  background: rgba(133, 100, 4, 0.18);
+  color: #ffd866;
+}
+
+body[data-theme="dark"] .cost-badge-error {
+  background: rgba(164, 38, 44, 0.18);
   color: #ff8a8a;
 }
 

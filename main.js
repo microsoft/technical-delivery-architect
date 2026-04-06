@@ -64,6 +64,116 @@ ipcMain.handle("auth:logout", () => {
   return { ok: true };
 });
 
+// ---------- Draw.io diagram → PNG export via offscreen window ----------
+
+ipcMain.handle("drawio:export-png", async (_event, { viewerUrl }) => {
+  const offscreen = new BrowserWindow({
+    width: 1200,
+    height: 900,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  try {
+    await offscreen.loadURL(viewerUrl);
+
+    // Wait for the diagram to fully render by checking that:
+    // 1. An SVG with actual drawn content (paths/rects/shapes) exists
+    // 2. The SVG content has stabilised (no new children for 1.5s)
+    // 3. All embedded <image> elements have loaded
+    // Max total wait: ~25 seconds
+    try {
+      await offscreen.webContents.executeJavaScript(`
+        new Promise((resolve) => {
+          const MAX_WAIT = 25000;
+          const start = Date.now();
+
+          function checkReady() {
+            if (Date.now() - start > MAX_WAIT) return resolve();
+            const svg = document.querySelector("svg");
+            // Need actual drawn shapes, not just an empty SVG shell
+            const shapes = svg
+              ? svg.querySelectorAll("path, rect, ellipse, polygon, foreignObject, g > a")
+              : [];
+            if (!svg || shapes.length < 3) {
+              return setTimeout(checkReady, 300);
+            }
+            // SVG has content — now wait for it to stabilise (no new children)
+            waitStable(svg);
+          }
+
+          function waitStable(svg) {
+            let lastCount = svg.querySelectorAll("*").length;
+            let stableChecks = 0;
+            const STABLE_NEEDED = 4;  // 4 consecutive checks × 500ms = 2s stable
+            function tick() {
+              if (Date.now() - start > MAX_WAIT) return resolve();
+              const count = svg.querySelectorAll("*").length;
+              if (count === lastCount) {
+                stableChecks++;
+                if (stableChecks >= STABLE_NEEDED) return waitImages(svg);
+              } else {
+                stableChecks = 0;
+                lastCount = count;
+              }
+              setTimeout(tick, 500);
+            }
+            tick();
+          }
+
+          function waitImages(svg) {
+            const imgs = svg.querySelectorAll("image");
+            if (!imgs.length) return resolve();
+            let pending = 0;
+            function done() { if (--pending <= 0) resolve(); }
+            imgs.forEach(img => {
+              const href = img.getAttribute("href") ||
+                img.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+              if (!href) return;
+              pending++;
+              const probe = new Image();
+              probe.onload = probe.onerror = done;
+              probe.src = href;
+            });
+            if (pending === 0) resolve();
+            // Safety net
+            setTimeout(resolve, 8000);
+          }
+
+          checkReady();
+        })
+      `);
+    } catch {
+      // Script injection can fail during navigation; fall through
+    }
+
+    // Final settle for repaint
+    await new Promise((r) => setTimeout(r, 500));
+
+    // Clean up viewer chrome for a clean capture
+    await offscreen.webContents.insertCSS(`
+      body { background: #fff !important; }
+      .geToolbar, .geMenubar, .geFooter,
+      .geDialog, .geBackdrop, .mxWindow { display: none !important; }
+    `);
+    await new Promise((r) => setTimeout(r, 300));
+
+    const image = await offscreen.webContents.capturePage();
+    const pngBuffer = image.toPNG();
+
+    if (!pngBuffer || pngBuffer.length === 0) return null;
+    return "data:image/png;base64," + pngBuffer.toString("base64");
+  } catch (err) {
+    console.error("[drawio:export-png] Error:", err.message);
+    return null;
+  } finally {
+    if (!offscreen.isDestroyed()) offscreen.destroy();
+  }
+});
+
 // ------------- Boot sequence -------------
 
 app.whenReady().then(async () => {

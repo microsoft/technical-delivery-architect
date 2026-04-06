@@ -6,11 +6,6 @@
 (function () {
   "use strict";
 
-  // Initialize Mermaid.js (prevent auto-rendering on load)
-  if (typeof mermaid !== "undefined") {
-    mermaid.initialize({ startOnLoad: false, theme: "default" });
-  }
-
   // Initialize marked.js
   if (typeof marked !== "undefined") {
     marked.use({ breaks: true, gfm: true });
@@ -27,10 +22,16 @@
   const transcriptBody = document.getElementById("transcriptBody");
   const transcriptLoading = document.getElementById("transcriptLoading");
   const btnRefresh = document.getElementById("btnRefresh");
+  const meetingFilter = document.getElementById("meetingFilter");
+  const meetingSearch = document.getElementById("meetingSearch");
+  const btnSearch = document.getElementById("btnSearch");
 
   // DOM refs — new: model selector, tabs, plan
   const modelSelector = document.getElementById("modelSelector");
   const btnGeneratePlan = document.getElementById("btnGeneratePlan");
+  const btnDownloadReport = document.getElementById("btnDownloadReport");
+  const btnDownloadMarkdown = document.getElementById("btnDownloadMarkdown");
+  const downloadGroup = document.getElementById("downloadGroup");
   const tabTranscript = document.getElementById("tabTranscript");
   const tabPlan = document.getElementById("tabPlan");
   const transcriptTab = document.getElementById("transcriptTab");
@@ -45,6 +46,7 @@
   let activeMeetingIdx = null;
   let currentTranscriptText = "";
   let currentMeeting = null;
+  let currentPlanMarkdown = "";
   let isGeneratingPlan = false;
 
   // Theme state
@@ -56,6 +58,9 @@
   const loginStatus = document.getElementById("loginStatus");
   const loginStatusText = document.getElementById("loginStatusText");
   const loginError = document.getElementById("loginError");
+
+  // Stored draw.io XML blocks (shared between renderPlanMarkdown and renderDrawioDiagrams)
+  let drawioXmlBlocks = [];
 
   // Detect if running inside Electron
   const isElectron = !!(window.electronAPI);
@@ -216,7 +221,15 @@
     meetingsLoading.classList.remove("hidden");
 
     try {
-      const data = await api("/api/meetings");
+      const search = meetingSearch ? meetingSearch.value.trim() : "";
+      let url = "/api/meetings";
+      if (search) {
+        url += "?search=" + encodeURIComponent(search);
+      } else {
+        const filter = meetingFilter ? meetingFilter.value : "today";
+        url += "?filter=" + encodeURIComponent(filter);
+      }
+      const data = await api(url);
       const text = data.text || "";
 
       console.log("[Meetings] Raw Work IQ response:", text);
@@ -664,7 +677,7 @@
 
       const data = await api(`/api/meetings/transcript?${params}`);
 
-      showTranscript(meeting, data.text, data.source, data.transcriptUrl);
+      showTranscript(meeting, data.text, data.source, data.transcriptUrl, data.parts);
     } catch (err) {
       showTranscriptMessage(
         meeting,
@@ -676,7 +689,7 @@
   }
 
   // ===================== Display transcript =====================
-  function showTranscript(meeting, text, source, transcriptUrl) {
+  function showTranscript(meeting, text, source, transcriptUrl, parts) {
     // Store for plan generation
     currentTranscriptText = text;
     currentMeeting = meeting;
@@ -690,6 +703,8 @@
       ? `${formatTimeShort(meeting.start)}${meeting.end ? " – " + formatTimeShort(meeting.end) : ""}`
       : "";
 
+    const partsInfo = parts && parts > 1 ? `<span><strong>Parts:</strong> ${parts}</span>` : "";
+
     transcriptHeader.innerHTML = `
       <h2>${escHtml(meeting.subject)}</h2>
       <div class="meta">
@@ -697,6 +712,7 @@
         ${timeDisp ? `<span><strong>Time:</strong> ${escHtml(timeDisp)}</span>` : ""}
         ${meeting.organizer ? `<span><strong>Organizer:</strong> ${escHtml(meeting.organizer)}</span>` : ""}
         ${source ? `<span><strong>Source:</strong> ${escHtml(source)}</span>` : ""}
+        ${partsInfo}
       </div>
       ${transcriptUrl ? `<div class="meta" style="margin-top:6px;"><span><strong>Transcript Link:</strong> <a href="${escHtml(transcriptUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(transcriptUrl)}</a></span></div>` : ""}
     `;
@@ -704,44 +720,79 @@
     // Try VTT parse first (in case Work IQ returns VTT)
     const vttBlocks = parseVTT(text);
     if (vttBlocks.length > 0) {
-      transcriptBody.innerHTML = vttBlocks
-        .map(
-          (b) => `
-        <div class="vtt-block">
-          ${b.speaker ? `<div class="speaker">${escHtml(b.speaker)}</div>` : ""}
-          <div class="timestamp">${escHtml(b.timestamp)}</div>
-          <div class="text">${escHtml(b.text)}</div>
-        </div>`
-        )
-        .join("");
+      transcriptBody.innerHTML = '<div class="chat-thread">' +
+        renderChatBubbles(vttBlocks.map(function (b) {
+          return { speaker: b.speaker || 'Unknown', text: b.text, timestamp: b.timestamp };
+        })) + '</div>';
       return;
     }
 
     // Try to extract speaker lines from Work IQ response
-    // Work IQ returns blockquotes like: > Speaker: text [1](url)
-    // Or plain lines like: Speaker: text
     const speakerLines = parseWorkIQTranscript(text);
     if (speakerLines.length > 0) {
       let html = '';
-      // Check if there's a context note (explanation text before transcript)
       const contextNote = extractContextNote(text);
       if (contextNote) {
-        html += `<div class="transcript-note">${formatWorkIQText(contextNote)}</div>`;
+        html += '<div class="transcript-note">' + formatWorkIQText(contextNote) + '</div>';
       }
-      html += speakerLines
-        .map(
-          (entry) => `
-        <div class="vtt-block">
-          <div class="speaker">${escHtml(entry.speaker)}</div>
-          <div class="text">${escHtml(entry.text)}</div>
-        </div>`
-        )
-        .join("");
+      html += '<div class="chat-thread">' + renderChatBubbles(speakerLines) + '</div>';
       transcriptBody.innerHTML = html;
     } else {
-      // Show formatted Work IQ text as-is
-      transcriptBody.innerHTML = `<div class="workiq-transcript">${formatWorkIQText(text)}</div>`;
+      transcriptBody.innerHTML = '<div class="workiq-transcript">' + formatWorkIQText(text) + '</div>';
     }
+  }
+
+  // ===================== Chat-style rendering helpers =====================
+  var CHAT_COLORS = [
+    '#5b45ff', '#e16b3a', '#1a9e5c', '#c026d3', '#0078d4',
+    '#d4682a', '#0f766e', '#7c3aed', '#be185d', '#047857'
+  ];
+  var speakerColorMap = {};
+  var colorIdx = 0;
+
+  function getSpeakerColor(name) {
+    var key = name.toLowerCase();
+    if (!speakerColorMap[key]) {
+      speakerColorMap[key] = CHAT_COLORS[colorIdx % CHAT_COLORS.length];
+      colorIdx++;
+    }
+    return speakerColorMap[key];
+  }
+
+  function getSpeakerInitials(name) {
+    var parts = name.trim().split(/\s+/);
+    if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    return name.substring(0, 2).toUpperCase();
+  }
+
+  function renderChatBubbles(entries) {
+    var html = '';
+    var lastSpeaker = '';
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      var speaker = e.speaker || 'Unknown';
+      var isNewSpeaker = speaker !== lastSpeaker;
+      var color = getSpeakerColor(speaker);
+      var initials = getSpeakerInitials(speaker);
+
+      if (isNewSpeaker) {
+        html += '<div class="chat-msg">' +
+          '<div class="chat-avatar" style="background:' + color + ';">' + escHtml(initials) + '</div>' +
+          '<div class="chat-body">' +
+          '<div class="chat-speaker" style="color:' + color + ';">' + escHtml(speaker);
+        if (e.timestamp) html += ' <span class="chat-time">' + escHtml(e.timestamp) + '</span>';
+        html += '</div>';
+      } else {
+        html += '<div class="chat-msg chat-continuation">' +
+          '<div class="chat-avatar-spacer"></div>' +
+          '<div class="chat-body">';
+      }
+
+      html += '<div class="chat-bubble">' + escHtml(e.text) + '</div>';
+      html += '</div></div>';
+      lastSpeaker = speaker;
+    }
+    return html;
   }
 
   /**
@@ -968,14 +1019,16 @@
       }
 
       modelSelector.disabled = false;
-      if (models.some((m) => m.id === "gpt-4.1")) {
+      if (models.some((m) => m.id === "claude-opus-4.6")) {
+        modelSelector.value = "claude-opus-4.6";
+      } else if (models.some((m) => m.id === "gpt-4.1")) {
         modelSelector.value = "gpt-4.1";
       } else if (models[0]?.id) {
         modelSelector.value = models[0].id;
       }
     } catch (err) {
       console.error("Failed to load models:", err);
-      modelSelector.innerHTML = '<option value="gpt-4.1">GPT-4.1 (default)</option>';
+      modelSelector.innerHTML = '<option value="claude-opus-4.6">Claude Opus 4.6 (default)</option>';
       modelSelector.disabled = false;
     }
   }
@@ -1014,6 +1067,8 @@
     isGeneratingPlan = true;
     btnGeneratePlan.disabled = true;
     btnGeneratePlan.innerHTML = '<div class="spinner-sm"></div> Generating\u2026';
+    if (downloadGroup) downloadGroup.classList.add("hidden");
+    currentPlanMarkdown = "";
 
     switchTab("plan");
     planBody.innerHTML = "";
@@ -1104,9 +1159,16 @@
         return;
       }
 
-      // Final render with Mermaid diagrams
+      // Final render with draw.io diagrams
       planBody.innerHTML = renderPlanMarkdown(fullText);
-      await renderMermaidDiagrams();
+      await renderDrawioDiagrams();
+
+      // Store the plan markdown for download
+      currentPlanMarkdown = fullText;
+      if (downloadGroup) downloadGroup.classList.remove("hidden");
+
+      // Validate cost estimates against Azure Retail Pricing API
+      validateCostStructure(fullText);
     } catch (err) {
       planLoading.classList.add("hidden");
       planBody.innerHTML =
@@ -1127,27 +1189,135 @@
     }
   }
 
+  // ===================== Cost validation via Azure Retail Pricing =====================
+  async function validateCostStructure(planText) {
+    // Find all technology stack tables in the rendered plan
+    var tables = planBody.querySelectorAll("table");
+    var costTable = null;
+
+    for (var t = 0; t < tables.length; t++) {
+      var ths = tables[t].querySelectorAll("th");
+      var headerText = Array.from(ths).map(function(th) { return th.textContent.toLowerCase(); }).join(" ");
+      if (/service/.test(headerText) && /cost/.test(headerText)) {
+        costTable = tables[t];
+        break;
+      }
+    }
+
+    if (!costTable) return;
+
+    // Add a validation spinner banner above the table
+    var banner = document.createElement("div");
+    banner.className = "cost-validation-banner cost-validating";
+    banner.innerHTML = '<div class="spinner-sm"></div> Validando costes contra Azure Retail Pricing\u2026';
+    costTable.parentNode.insertBefore(banner, costTable);
+
+    try {
+      var resp = await fetch("/api/validate-costs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan: planText }),
+      });
+
+      if (!resp.ok) {
+        banner.className = "cost-validation-banner cost-error";
+        banner.innerHTML = "\u26a0\ufe0f No se pudo validar los costes";
+        return;
+      }
+
+      var result = await resp.json();
+      var validated = result.validated || [];
+      var summary = result.summary || {};
+
+      if (validated.length === 0) {
+        banner.className = "cost-validation-banner cost-error";
+        banner.innerHTML = "\u26a0\ufe0f No se encontraron servicios para validar";
+        return;
+      }
+
+      // Update banner with summary
+      banner.className = "cost-validation-banner cost-success";
+      banner.innerHTML =
+        "\u2705 Costes validados con <strong>Azure Retail Pricing API</strong> &mdash; " +
+        summary.found + "/" + summary.total + " servicios encontrados" +
+        (summary.totalEstimatedRetail ? " &mdash; Total referencia: <strong>~$" + summary.totalEstimatedRetail.toLocaleString() + "/mo</strong> (" + summary.currency + ", " + summary.region + ")" : "");
+
+      // Annotate table rows with validated prices
+      var dataRows = costTable.querySelectorAll("tbody tr, tr:not(:first-child)");
+      // Skip the separator row if present
+      var rowIdx = 0;
+      for (var r = 0; r < dataRows.length; r++) {
+        var row = dataRows[r];
+        // Skip separator rows (all dashes)
+        if (/^[\s\-|:]+$/.test(row.textContent)) continue;
+        // Skip the header row
+        if (row.querySelector("th")) continue;
+
+        var v = validated[rowIdx];
+        rowIdx++;
+        if (!v) continue;
+
+        // Find the cost cell (4th column typically)
+        var cells = row.querySelectorAll("td");
+        var costCell = null;
+        for (var c = 0; c < cells.length; c++) {
+          if (/\$|€|cost|coste/i.test(cells[c].textContent) || c === 3) {
+            costCell = cells[c];
+            break;
+          }
+        }
+
+        if (!costCell) continue;
+
+        if (v.match === "found" && v.retailPrice !== null) {
+          var badge = document.createElement("span");
+          badge.className = "cost-badge cost-validated";
+          badge.title = (v.productName || v.service) + " — " + v.unit + " — " + v.meterName;
+          badge.textContent = " \u2713 ~$" + v.retailPrice.toLocaleString() + "/mo";
+          costCell.appendChild(badge);
+        } else if (v.match === "found" && v.retailPrice === null) {
+          var badgePart = document.createElement("span");
+          badgePart.className = "cost-badge cost-validated";
+          badgePart.title = (v.productName || v.service) + " — " + (v.unit || "") + " — $" + (v.retailUnitPrice || "?") + "/" + (v.unit || "unit");
+          badgePart.textContent = " \u2713 validado";
+          costCell.appendChild(badgePart);
+        } else if (v.match === "not_found") {
+          var badgeNf = document.createElement("span");
+          badgeNf.className = "cost-badge cost-not-found";
+          badgeNf.title = "No se encontr\u00f3 precio en Azure Retail Pricing para: " + v.service;
+          badgeNf.textContent = " ? sin datos";
+          costCell.appendChild(badgeNf);
+        } else if (v.match === "error") {
+          var badgeErr = document.createElement("span");
+          badgeErr.className = "cost-badge cost-badge-error";
+          badgeErr.title = v.error || "Error";
+          badgeErr.textContent = " \u26a0 error";
+          costCell.appendChild(badgeErr);
+        }
+      }
+    } catch (err) {
+      console.error("[CostValidation] Error:", err);
+      banner.className = "cost-validation-banner cost-error";
+      banner.innerHTML = "\u26a0\ufe0f Error al validar costes: " + escHtml(err.message);
+    }
+  }
+
   // ===================== Markdown rendering for plan =====================
   function renderPlanMarkdown(text) {
     if (!text) return "";
     if (typeof marked === "undefined") return formatWorkIQText(text);
 
-    // Auto-wrap Mermaid blocks when model outputs raw diagram syntax without fences
-    const normalizedText = ensureMermaidFences(normalizeMermaidCodeFences(text));
-
-    // Pre-process: extract mermaid blocks and replace with passthrough HTML divs
-    const mermaidStore = [];
-    const processed = normalizedText.replace(
-      /```mermaid\s*\n([\s\S]*?)```/g,
+    // Pre-process: extract drawio-xml blocks and replace with placeholder divs
+    drawioXmlBlocks = [];
+    const processed = text.replace(
+      /```drawio-xml\s*\n([\s\S]*?)```/g,
       function (_, code) {
-        var idx = mermaidStore.length;
-        mermaidStore.push(code.trim());
+        var idx = drawioXmlBlocks.length;
+        drawioXmlBlocks.push(code.trim());
         return (
-          '\n<div class="mermaid" data-mermaid-idx="' +
+          '\n<div class="drawio-diagram" data-drawio-idx="' +
           idx +
-          '">' +
-          escHtml(code.trim()) +
-          "</div>\n"
+          '"><div class="drawio-loading"><div class="spinner-sm"></div> Loading diagram\u2026</div></div>\n'
         );
       }
     );
@@ -1159,219 +1329,162 @@
     }
   }
 
-  /** Convert generic fenced code blocks containing Mermaid syntax to ```mermaid. */
-  function normalizeMermaidCodeFences(text) {
-    if (!text) return text;
-    return text.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (full, lang, code) => {
-      const language = (lang || "").trim().toLowerCase();
-      const firstLine = (code || "").trim().split("\n")[0] || "";
-      const looksMermaid = /^(graph\s+(TD|LR|TB|BT)|flowchart\s+\w+|sequenceDiagram|classDiagram|stateDiagram|erDiagram|journey|gantt|pie\b)/i.test(firstLine.trim());
-      if (language === "mermaid" || looksMermaid) {
-        return "```mermaid\n" + code + "```";
-      }
-      return full;
-    });
-  }
+  // ===================== Draw.io diagram rendering =====================
 
-  // ===================== Mermaid diagram rendering =====================
-  async function renderMermaidDiagrams() {
-    if (typeof mermaid === "undefined") return;
-
-    promoteMermaidCodeBlocks();
-
-    const isDark = document.body.getAttribute("data-theme") === "dark";
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: isDark ? "dark" : "default",
-      securityLevel: "loose",
-      fontFamily: '"Segoe UI", sans-serif',
-    });
-
-    const divs = planBody.querySelectorAll(".mermaid");
-    for (let i = 0; i < divs.length; i++) {
-      const div = divs[i];
-      const raw = (div.textContent || "").trim();
-      if (!raw) continue;
-
-      const attempts = [
-        raw,
-        normalizeMermaidSyntax(raw),
-        sanitizeMermaidCode(normalizeMermaidSyntax(raw)),
-      ].filter(Boolean);
-
-      let rendered = false;
-      let lastError = null;
-
-      for (let j = 0; j < attempts.length; j++) {
-        try {
-          const id = "mermaid-" + Date.now() + "-" + i + "-" + j;
-          const { svg } = await mermaid.render(id, attempts[j]);
-          div.innerHTML = svg;
-          div.classList.add("mermaid-rendered");
-          rendered = true;
-          break;
-        } catch (e) {
-          lastError = e;
-        }
-      }
-
-      if (!rendered) {
-        console.warn("Mermaid render error for diagram " + i + ":", lastError?.message || lastError);
-        div.classList.add("mermaid-error");
-      }
+  /**
+   * Encode draw.io XML to a compressed base64 string using pako (client-side).
+   * Same algorithm as @drawio/mcp: deflateRaw → binary string → base64.
+   */
+  function encodeDrawioXmlClient(xml) {
+    if (typeof pako === "undefined") return null;
+    var compressed = pako.deflateRaw(xml);
+    // Convert Uint8Array to binary string then base64
+    var binary = "";
+    for (var i = 0; i < compressed.length; i++) {
+      binary += String.fromCharCode(compressed[i]);
     }
-
-    cleanupMermaidArtifacts();
+    return btoa(binary);
   }
 
-  /** Wrap bare Mermaid diagram text into ```mermaid``` fences when missing. */
-  function ensureMermaidFences(text) {
-    if (!text) return text;
+  /**
+   * Build a draw.io viewer URL (lightbox/read-only) from raw XML.
+   */
+  function buildDrawioViewerUrl(xml) {
+    var encoded = encodeDrawioXmlClient(xml);
+    if (!encoded) return null;
+    return "https://viewer.diagrams.net/?lightbox=1&highlight=0000ff&nav=1&title=Architecture#R" + encoded;
+  }
 
-    const lines = text.split("\n");
-    const out = [];
-    let i = 0;
-    let inFence = false;
+  /**
+   * Build a draw.io editor URL from raw XML.
+   */
+  function buildDrawioEditorUrl(xml) {
+    var encoded = encodeDrawioXmlClient(xml);
+    if (!encoded) return null;
+    return "https://embed.diagrams.net/?embed=1&spin=1&proto=json&title=Architecture#R" + encoded;
+  }
 
-    while (i < lines.length) {
-      const line = lines[i];
-      const trimmed = line.trim();
+  /**
+   * Call the server to resolve {{icon:Name}} placeholders and build
+   * draw.io viewer/editor URLs from raw XML.  Falls back to local
+   * encoding when the server is unreachable.
+   */
+  async function resolveDrawioUrls(xml) {
+    try {
+      var resp = await fetch("/api/drawio-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ xml: xml }),
+      });
+      if (resp.ok) return await resp.json();
+    } catch (_e) { /* fall through to local fallback */ }
+    // Fallback — encode locally (icons won't resolve, but diagrams still render)
+    return {
+      viewerUrl: buildDrawioViewerUrl(xml),
+      editorUrl: buildDrawioEditorUrl(xml),
+    };
+  }
 
-      // Preserve existing fenced blocks exactly
-      if (/^```/.test(trimmed)) {
-        inFence = !inFence;
-        out.push(line);
-        i++;
+  /**
+   * Find all drawio-diagram placeholders and render them as iframes + action buttons.
+   */
+  async function renderDrawioDiagrams() {
+    var divs = planBody.querySelectorAll(".drawio-diagram");
+    if (!divs.length) return;
+
+    for (var d = 0; d < divs.length; d++) {
+      var div = divs[d];
+      var idx = parseInt(div.getAttribute("data-drawio-idx") || d, 10);
+      var xml = drawioXmlBlocks[idx] || null;
+
+      if (!xml || !xml.includes("<mxGraphModel")) {
+        div.innerHTML = '<div class="drawio-error">Invalid or missing draw.io XML diagram</div>';
+        div.classList.add("drawio-render-error");
         continue;
       }
 
-      if (inFence) {
-        out.push(line);
-        i++;
+      var urls = await resolveDrawioUrls(xml);
+
+      if (!urls.viewerUrl) {
+        div.innerHTML = '<div class="drawio-error">Could not encode diagram (pako not loaded)</div>';
+        div.classList.add("drawio-render-error");
         continue;
       }
 
-      const isMermaidStart = /^(graph\s+(TD|LR|TB|BT)|flowchart\s+\w+|sequenceDiagram|classDiagram|stateDiagram|erDiagram|journey|gantt|pie\b)/i.test(trimmed);
+      div.innerHTML =
+        '<div class="drawio-container">' +
+        '<iframe class="drawio-iframe" src="' + escHtml(urls.viewerUrl) + '" ' +
+        'frameborder="0" allowfullscreen ' +
+        'sandbox="allow-scripts allow-same-origin allow-popups allow-forms" ' +
+        'loading="lazy"></iframe>' +
+        '<div class="drawio-actions">' +
+        '<a href="' + escHtml(urls.editorUrl) + '" target="_blank" rel="noopener noreferrer" class="drawio-btn drawio-btn-edit" title="Open in draw.io editor">' +
+        '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M11.5 1.5l3 3-9 9H2.5v-3l9-9z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        ' Edit in draw.io</a>' +
+        '<a href="' + escHtml(urls.viewerUrl) + '" target="_blank" rel="noopener noreferrer" class="drawio-btn drawio-btn-view" title="Open in fullscreen viewer">' +
+        '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 2h4M2 2v4M14 2h-4M14 2v4M2 14h4M2 14v-4M14 14h-4M14 14v-4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        ' Fullscreen</a>' +
+        '</div>' +
+        '</div>';
 
-      if (!isMermaidStart) {
-        out.push(line);
-        i++;
-        continue;
-      }
-
-      out.push("```mermaid");
-
-      // Capture until next markdown section/list heading that likely starts another block
-      while (i < lines.length) {
-        const l = lines[i];
-        const t = l.trim();
-
-        if (
-          i > 0 &&
-          (/^#{1,6}\s+/.test(t) || /^\d+\.\s+/.test(t))
-        ) {
-          break;
-        }
-
-        out.push(l);
-        i++;
-      }
-
-      out.push("```");
+      div.classList.add("drawio-rendered");
     }
 
-    return out.join("\n");
+    // Also promote any drawio-xml that ended up in <pre><code> blocks
+    await promoteDrawioCodeBlocks();
   }
 
-  /** Normalize common single-line Mermaid outputs so renderer can parse them. */
-  function normalizeMermaidSyntax(code) {
-    if (!code) return "";
-    let c = code.replace(/\r/g, "").trim();
-    if (!c) return c;
+  /**
+   * If marked rendered drawio-xml blocks as <pre><code>...</code></pre>,
+   * convert them into .drawio-diagram divs and render.
+   */
+  async function promoteDrawioCodeBlocks() {
+    var pres = planBody.querySelectorAll("pre > code");
+    for (var i = 0; i < pres.length; i++) {
+      var codeEl = pres[i];
+      var txt = (codeEl.textContent || "").trim();
+      if (!txt.includes("<mxGraphModel")) continue;
 
-    // Always normalize common compact forms, even on multiline text.
-    c = c
-      // graph TD subgraph X ... => graph TD \n subgraph X ...
-      .replace(/^(\s*graph\s+(?:TD|LR|TB|BT))\s+(subgraph\b)/gim, "$1\n$2")
-      // sequenceDiagram participant A participant B ...
-      .replace(/\s+(participant\s+)/gi, "\n$1")
-      .replace(/\s+(subgraph\s+)/gi, "\n$1")
-      .replace(/\s+(alt\s+|else\s+|opt\s+|loop\s+|par\s+|and\s+)/gi, "\n$1")
-      .replace(/\s+(end)\b/gi, "\n$1")
-      // Flowchart arrows: A --> B, A -- "label" --> B, A ---|label| B, A -->|label| B
-      .replace(/\s+([A-Za-z0-9_]+\s*--)/g, "\n$1")
-      // Sequence diagram arrows: A->>B: msg
-      .replace(/\s+([A-Za-z0-9_]+-+>+>?[A-Za-z0-9_]+:)/g, "\n$1");
-
-    // If it is still one line, split node declarations as a fallback.
-    if (!c.includes("\n")) {
-      c = c.replace(/\s+([A-Za-z0-9_]+\[[^\]]+\])/g, "\n$1");
-    }
-
-    return c.trim();
-  }
-
-  /** Remove markdown/noise that can break Mermaid parsing. */
-  function sanitizeMermaidCode(code) {
-    if (!code) return "";
-
-    const lines = code
-      .replace(/```mermaid/gi, "")
-      .replace(/```/g, "")
-      .split("\n")
-      .map((l) => l.replace(/^\s*\d+\.\s+/, "").replace(/^\s*[-*+]\s+/, ""));
-
-    // Keep from the first Mermaid keyword onward
-    const startIdx = lines.findIndex((l) =>
-      /\b(graph\s+(TD|LR|TB|BT)|flowchart\s+\w+|sequenceDiagram|classDiagram|stateDiagram|erDiagram|journey|gantt|pie\b)\b/i.test(l.trim())
-    );
-
-    const trimmed = (startIdx >= 0 ? lines.slice(startIdx) : lines)
-      .join("\n")
-      .trim();
-
-    return trimmed;
-  }
-
-  /** Remove duplicated raw mermaid text paragraphs after successful render. */
-  function cleanupMermaidArtifacts() {
-    const hasRendered = !!planBody.querySelector(".mermaid-rendered");
-    if (!hasRendered) return;
-
-    const candidates = planBody.querySelectorAll("p, li");
-    for (const el of candidates) {
-      const txt = (el.textContent || "").trim();
-      if (!txt) continue;
-
-      if (
-        /^(graph\s+(TD|LR|TB|BT)|flowchart\s+\w+|sequenceDiagram|classDiagram|stateDiagram|erDiagram|journey|gantt|pie\b|subgraph\s+|participant\s+|alt\s+)/i.test(txt)
-      ) {
-        el.remove();
-      }
-    }
-
-  }
-
-  function promoteMermaidCodeBlocks() {
-    const pres = planBody.querySelectorAll("pre > code");
-    for (const codeEl of pres) {
-      const txt = (codeEl.textContent || "").trim();
-      if (!/^(graph\s+(TD|LR|TB|BT)|flowchart\s+\w+|sequenceDiagram|classDiagram|stateDiagram|erDiagram|journey|gantt|pie\b)/i.test(txt)) {
-        continue;
-      }
-
-      const pre = codeEl.closest("pre");
+      var pre = codeEl.closest("pre");
       if (!pre) continue;
 
-      const div = document.createElement("div");
-      div.className = "mermaid";
-      div.textContent = txt;
+      var div = document.createElement("div");
+      div.className = "drawio-diagram";
+      div.setAttribute("data-drawio-idx", "promoted-" + i);
       pre.replaceWith(div);
+
+      var urls = await resolveDrawioUrls(txt);
+
+      if (urls.viewerUrl) {
+        div.innerHTML =
+          '<div class="drawio-container">' +
+          '<iframe class="drawio-iframe" src="' + escHtml(urls.viewerUrl) + '" ' +
+          'frameborder="0" allowfullscreen ' +
+          'sandbox="allow-scripts allow-same-origin allow-popups allow-forms" ' +
+          'loading="lazy"></iframe>' +
+          '<div class="drawio-actions">' +
+          '<a href="' + escHtml(urls.editorUrl) + '" target="_blank" rel="noopener noreferrer" class="drawio-btn drawio-btn-edit">' +
+          '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M11.5 1.5l3 3-9 9H2.5v-3l9-9z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+          ' Edit in draw.io</a>' +
+          '<a href="' + escHtml(urls.viewerUrl) + '" target="_blank" rel="noopener noreferrer" class="drawio-btn drawio-btn-view">' +
+          '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 2h4M2 2v4M14 2h-4M14 2v4M2 14h4M2 14v-4M14 14h-4M14 14v-4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+          ' Fullscreen</a>' +
+          '</div>' +
+          '</div>';
+        div.classList.add("drawio-rendered");
+      }
     }
   }
 
   // ===================== Events =====================
   btnRefresh.addEventListener("click", loadMeetings);
+  if (meetingFilter) meetingFilter.addEventListener("change", loadMeetings);
+  if (btnSearch) btnSearch.addEventListener("click", loadMeetings);
+  if (meetingSearch) {
+    meetingSearch.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") loadMeetings();
+    });
+  }
 
   if (tabTranscript) {
     tabTranscript.addEventListener("click", function () {
@@ -1385,6 +1498,150 @@
   }
   if (btnGeneratePlan) {
     btnGeneratePlan.addEventListener("click", generatePlan);
+  }
+
+  if (btnDownloadReport) {
+    btnDownloadReport.addEventListener("click", async function () {
+      if (!planBody || !planBody.innerHTML.trim()) return;
+      var subject = (currentMeeting && currentMeeting.subject) || "report";
+      var safeName = subject.replace(/[^a-zA-Z0-9_\- ]/g, "").trim().replace(/\s+/g, "_") || "report";
+
+      btnDownloadReport.disabled = true;
+      btnDownloadReport.innerHTML = '<div class="spinner-sm"></div> Generating PDF\u2026';
+
+      var restoreBtn = function () {
+        btnDownloadReport.disabled = false;
+        btnDownloadReport.innerHTML =
+          '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">' +
+          '<path d="M8 2v9M8 11l-3-3M8 11l3-3M3 14h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>' +
+          '</svg> PDF';
+      };
+
+      // Full-screen overlay to hide the theme switch from the user
+      var overlay = document.createElement("div");
+      overlay.style.cssText = "position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:99999;background:" +
+        (getResolvedTheme(themeMode) === "dark" ? "#141418" : "#f8f7ff") +
+        ";display:flex;align-items:center;justify-content:center;color:" +
+        (getResolvedTheme(themeMode) === "dark" ? "#f0eff4" : "#211a44") + ";font-family:inherit;font-size:15px;";
+      overlay.innerHTML = '<div style="text-align:center"><div class="spinner" style="margin:0 auto 12px"></div>Generating PDF\u2026</div>';
+      document.body.appendChild(overlay);
+
+      // Save original theme and switch body to light
+      var prevTheme = document.body.getAttribute("data-theme");
+      document.body.setAttribute("data-theme", "light");
+
+      // Save original diagram HTML to restore later
+      var diagramRestores = [];
+      var diagramDivs = planBody.querySelectorAll(".drawio-rendered, .drawio-diagram");
+
+      // Collect all diagram XMLs
+      var allXmls = {};
+      for (var k = 0; k < drawioXmlBlocks.length; k++) {
+        if (drawioXmlBlocks[k]) allXmls[String(k)] = drawioXmlBlocks[k];
+      }
+
+      // Export diagrams to PNG and replace iframes with images in the real DOM
+      for (var i = 0; i < diagramDivs.length; i++) {
+        var div = diagramDivs[i];
+        var idx = div.getAttribute("data-drawio-idx");
+
+        // Save original HTML for restoration
+        diagramRestores.push({ el: div, html: div.innerHTML });
+
+        try {
+          var dataUrl = null;
+
+          if (window.electronAPI && window.electronAPI.exportDiagramPng) {
+            // 1. Prefer the already-rendered iframe src (has resolved icons)
+            var existingIframe = div.querySelector("iframe.drawio-iframe");
+            var viewerUrl = existingIframe ? existingIframe.src : null;
+
+            // 2. Fallback: resolve XML via server (for icon placeholders)
+            if (!viewerUrl) {
+              var xml = null;
+              if (idx !== null) xml = allXmls[idx] || null;
+              if (!xml && idx !== null) {
+                var numIdx = parseInt(idx, 10);
+                if (!isNaN(numIdx)) xml = drawioXmlBlocks[numIdx] || null;
+              }
+              if (xml) {
+                var urls = await resolveDrawioUrls(xml);
+                viewerUrl = urls.viewerUrl;
+              }
+            }
+
+            if (viewerUrl) {
+              console.log("[PDF] Exporting diagram", idx, "via Electron IPC");
+              dataUrl = await window.electronAPI.exportDiagramPng(viewerUrl);
+            }
+          }
+
+          if (!dataUrl) {
+            console.warn("[PDF] No image returned for diagram", idx);
+            continue;
+          }
+
+          console.log("[PDF] Got image for diagram", idx, "dataUrl length:", dataUrl.length);
+          div.innerHTML = '<img src="' + dataUrl + '" style="width:100%;height:auto;display:block;background:#fff;border-radius:8px;margin:8px 0;" />';
+        } catch (exportErr) {
+          console.warn("[PDF] Export error for diagram", idx, exportErr);
+        }
+      }
+
+      // Wait for images to load in the DOM
+      var imgs = planBody.querySelectorAll(".drawio-rendered img, .drawio-diagram img");
+      if (imgs.length > 0) {
+        await Promise.all(Array.from(imgs).map(function (img) {
+          return new Promise(function (resolve) {
+            if (img.complete) return resolve();
+            img.onload = resolve;
+            img.onerror = resolve;
+          });
+        }));
+      }
+      await new Promise(function (r) { setTimeout(r, 300); });
+
+      try {
+        var opt = {
+          margin:       [10, 10, 10, 10],
+          filename:     safeName + ".pdf",
+          image:        { type: "jpeg", quality: 0.95 },
+          html2canvas:  { scale: 2, useCORS: true, scrollY: 0, backgroundColor: "#ffffff" },
+          jsPDF:        { unit: "mm", format: "a4", orientation: "portrait" },
+          pagebreak:    { mode: ["avoid-all", "css", "legacy"] }
+        };
+
+        await html2pdf().set(opt).from(planBody).save();
+      } catch (err) {
+        console.error("[PDF] html2pdf error:", err);
+      }
+
+      // Restore everything: diagrams, theme, overlay
+      for (var r = 0; r < diagramRestores.length; r++) {
+        diagramRestores[r].el.innerHTML = diagramRestores[r].html;
+      }
+      document.body.setAttribute("data-theme", prevTheme || "light");
+      if (overlay.parentNode) document.body.removeChild(overlay);
+
+      restoreBtn();
+    });
+  }
+
+  if (btnDownloadMarkdown) {
+    btnDownloadMarkdown.addEventListener("click", function () {
+      if (!currentPlanMarkdown) return;
+      var subject = (currentMeeting && currentMeeting.subject) || "report";
+      var safeName = subject.replace(/[^a-zA-Z0-9_\- ]/g, "").trim().replace(/\s+/g, "_") || "report";
+      var blob = new Blob([currentPlanMarkdown], { type: "text/markdown;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = safeName + ".md";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
   }
 
   // ===================== Start =====================

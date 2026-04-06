@@ -8,6 +8,9 @@ const router = express.Router();
 const { isAuthenticated } = require("../auth/msalConfig");
 const { queryWorkIQ } = require("../lib/workiq");
 const { generateStreaming, listModels: listCopilotModels } = require("../lib/copilot");
+const { buildViewerUrl, buildEditorUrl, encodeDrawioXml } = require("../lib/drawio");
+const { replaceIconPlaceholders } = require("../lib/azure-icons");
+const { validateCosts } = require("../lib/azure-pricing");
 
 // Middleware — require Azure CLI auth
 function requireAuth(_req, res, next) {
@@ -20,10 +23,23 @@ function requireAuth(_req, res, next) {
 // --------------- GET /api/meetings ---------------
 // Asks Work IQ for recent online meetings (Teams)
 // and applies a best-effort transcript availability filter.
-router.get("/meetings", requireAuth, async (_req, res) => {
+router.get("/meetings", requireAuth, async (req, res) => {
   try {
+    const filterMap = {
+      today: "from today",
+      "48h": "from the last 48 hours",
+      "7days": "from the last 7 days",
+    };
+    const timeRange = filterMap[req.query.filter] || filterMap.today;
+
+    const searchTitle = typeof req.query.search === "string" ? req.query.search.trim() : "";
+    const searchClause = searchTitle
+      ? ` whose title or subject contains "${searchTitle}"`
+      : "";
+    const timeClause = searchTitle ? "" : (" " + timeRange);
+
     const unfilteredAnswer = await queryWorkIQ(
-      "List my online Teams meetings from the last 7 days. " +
+      "List my online Teams meetings" + timeClause + searchClause + ". " +
       "For each meeting, show subject/title, start date/time, end date/time, and organizer. " +
       "For dates, use whatever format is available — relative times like 'today at 10:00 AM' or 'yesterday at 3:00 PM' are fine, " +
       "or ISO 8601 (e.g. 2026-02-17T09:00:00) if available. Do NOT write 'Unknown' for dates — always provide the best available time, even if relative. " +
@@ -111,7 +127,9 @@ function splitTableRow(row) {
 }
 
 // --------------- GET /api/meetings/:subject/transcript ---------------
-// Asks Work IQ for a meeting's transcript by subject + date
+// Asks Work IQ for a meeting's transcript by subject + date.
+// Supports multi-part transcripts: when Work IQ truncates a long transcript,
+// we detect the truncation and request continuation parts automatically.
 router.get("/meetings/transcript", requireAuth, async (req, res) => {
   try {
     const { subject, date } = req.query;
@@ -150,6 +168,7 @@ router.get("/meetings/transcript", requireAuth, async (req, res) => {
           text: dl.text,
           source: "workiq-url-download",
           transcriptUrl: dl.url,
+          parts: 1,
         });
       }
 
@@ -157,13 +176,64 @@ router.get("/meetings/transcript", requireAuth, async (req, res) => {
         text: answer,
         source: "workiq",
         transcriptUrl: dl?.url || null,
+        parts: 1,
       });
     }
 
-    // Clean Work IQ response: extract transcript, strip preamble/footer/markers
-    answer = extractTranscriptContent(answer);
+    // Clean Work IQ response and collect multi-part transcript
+    let cleaned = extractTranscriptContent(answer);
+    const parts = [cleaned];
 
-    res.json({ text: answer, source: "workiq" });
+    // Fetch continuation parts if transcript appears truncated
+    const MAX_PARTS = 10;
+    while (parts.length < MAX_PARTS && looksLikeTruncated(parts[parts.length - 1])) {
+      const lastLines = getLastTranscriptLines(parts[parts.length - 1], 2);
+      console.log(`[Transcript] Part ${parts.length} appears truncated, requesting continuation…`);
+
+      const contQuery = date
+        ? `Continue showing the transcript of the meeting "${subject}" on ${date}. ` +
+          `The previous output ended with:\n${lastLines}\n` +
+          `Continue from exactly the next speaker turn after that point. ` +
+          `List each speaker turn as "Speaker: what they said". Do not repeat lines already shown. Do not summarize.`
+        : `Continue showing the transcript of the meeting "${subject}". ` +
+          `The previous output ended with:\n${lastLines}\n` +
+          `Continue from exactly the next speaker turn after that point. ` +
+          `List each speaker turn as "Speaker: what they said". Do not repeat lines already shown. Do not summarize.`;
+
+      let contAnswer;
+      try {
+        contAnswer = await queryWorkIQ(contQuery, 600000);
+      } catch (err) {
+        console.warn(`[Transcript] Continuation request failed: ${err.message}`);
+        break;
+      }
+
+      if (!contAnswer || looksLikeRefusal(contAnswer)) {
+        console.log("[Transcript] Continuation returned refusal/empty, stopping.");
+        break;
+      }
+
+      const contCleaned = extractTranscriptContent(contAnswer);
+
+      // If Work IQ returned essentially the same content or nothing new, stop
+      if (!contCleaned || contCleaned.length < 50 || isDuplicateContent(parts[parts.length - 1], contCleaned)) {
+        console.log("[Transcript] Continuation returned duplicate/insufficient content, stopping.");
+        break;
+      }
+
+      parts.push(contCleaned);
+      console.log(`[Transcript] Collected part ${parts.length} (${contCleaned.length} chars)`);
+    }
+
+    const fullTranscript = parts.length > 1
+      ? deduplicateTranscriptParts(parts).join("\n\n")
+      : cleaned;
+
+    if (parts.length > 1) {
+      console.log(`[Transcript] Combined ${parts.length} parts, total ${fullTranscript.length} chars`);
+    }
+
+    res.json({ text: fullTranscript, source: "workiq", parts: parts.length });
   } catch (err) {
     console.error("GET transcript error:", err.message);
     res.status(500).json({
@@ -231,6 +301,105 @@ async function downloadTranscriptText(url) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Detect if a transcript part appears truncated (Work IQ hit its output limit).
+ * Indicators: explicit continuation markers, trailing ellipsis, abrupt ending.
+ */
+function looksLikeTruncated(text) {
+  if (!text || text.length < 200) return false;
+
+  const trimmed = text.trimEnd();
+  const lower = trimmed.toLowerCase();
+  const lastChars = trimmed.slice(-150).toLowerCase();
+
+  // Explicit continuation markers from Work IQ
+  if (
+    /\bcontinued\b/.test(lastChars) ||
+    /\bcontinues?\s*(in|below|next|\.\.\.)/i.test(lastChars) ||
+    /\bpart\s+\d+\s*(of|\/)\s*\d+/i.test(lower) ||
+    /\btruncated\b/.test(lastChars) ||
+    /\(transcript continues\)/i.test(lastChars) ||
+    /\bto be continued\b/i.test(lastChars)
+  ) {
+    return true;
+  }
+
+  // Trailing ellipsis (common truncation pattern)
+  if (/\.{3,}\s*$/.test(trimmed) || /…\s*$/.test(trimmed)) {
+    return true;
+  }
+
+  // Response ends with an incomplete speaker line (colon at end, no dialogue)
+  const lastLine = trimmed.split("\n").pop().trim();
+  if (/^[A-ZÀ-ÖØ-Þa-záéíóúñü][\w\s(),/]+:\s*$/.test(lastLine)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Get the last N non-empty lines of a transcript (for continuation context).
+ */
+function getLastTranscriptLines(text, n) {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.slice(-n).join("\n");
+}
+
+/**
+ * Check if a continuation part is essentially a duplicate of the previous part.
+ * Compares the first few meaningful lines of the new part against the end of the previous.
+ */
+function isDuplicateContent(previousPart, newPart) {
+  const prevLines = previousPart.split("\n").map((l) => l.trim()).filter(Boolean);
+  const newLines = newPart.split("\n").map((l) => l.trim()).filter(Boolean);
+
+  if (newLines.length < 3) return true;
+
+  // Check if the first 3 new lines all appear near the end of previous part
+  const prevTail = prevLines.slice(-20).join("\n").toLowerCase();
+  let overlapCount = 0;
+  for (let i = 0; i < Math.min(3, newLines.length); i++) {
+    if (prevTail.includes(newLines[i].toLowerCase())) overlapCount++;
+  }
+
+  return overlapCount >= 2;
+}
+
+/**
+ * Remove overlapping lines between consecutive transcript parts.
+ * Work IQ may repeat the last few lines of the previous part at the start of the next.
+ */
+function deduplicateTranscriptParts(parts) {
+  if (parts.length <= 1) return parts;
+
+  const result = [parts[0]];
+
+  for (let p = 1; p < parts.length; p++) {
+    const prevLines = parts[p - 1].split("\n").map((l) => l.trim()).filter(Boolean);
+    const currLines = parts[p].split("\n");
+
+    // Find how many leading lines of the current part overlap with the tail of the previous
+    const prevTail = new Set(prevLines.slice(-15).map((l) => l.toLowerCase()));
+    let skipCount = 0;
+
+    for (const line of currLines) {
+      const trimLine = line.trim();
+      if (!trimLine) { skipCount++; continue; }
+      if (prevTail.has(trimLine.toLowerCase())) {
+        skipCount++;
+      } else {
+        break;
+      }
+    }
+
+    const dedupedPart = currLines.slice(skipCount).join("\n").trim();
+    if (dedupedPart) result.push(dedupedPart);
+  }
+
+  return result;
 }
 
 /**
@@ -402,51 +571,89 @@ Analyze the meeting transcript provided and produce a comprehensive, visually ri
 Concise 3-5 sentence overview: customer challenge, proposed solution direction, and expected business impact.
 
 ### 2. \ud83c\udfd7\ufe0f Solution Architecture
-Create a detailed architecture diagram using Mermaid syntax in a \`\`\`mermaid code block. Show:
-- All Microsoft Azure services involved
+Create a detailed architecture diagram using draw.io XML format inside a \`\`\`drawio-xml code block.
+Use Azure icons via the {{icon:Name}} placeholder syntax (see icon list below).
+Show:
+- All Microsoft Azure services involved (using proper Azure icons)
 - Microsoft 365 / Power Platform components
 - Data flows between services (with labeled arrows)
 - External integrations
-- Security boundaries and layers
+- Security boundaries and layers (use swimlane/container shapes)
 - User touchpoints
 
-Use a graph TD (top-down) or graph LR (left-right) layout. Use subgraphs for logical groupings.
-IMPORTANT: Each Mermaid statement MUST be on its own line. Never put multiple statements on one line.
-Example of CORRECT multiline format:
-\`\`\`mermaid
-graph TD
-  subgraph Frontend
-    A[Web App]
-    B[Mobile App]
-  end
-  A --> C[API Gateway]
-  B --> C
+IMPORTANT: Output VALID draw.io mxGraphModel XML. For Azure service icons, use the style: \`aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:Name}};\` where Name is one of the icon names listed below. The {{icon:Name}} placeholder will be automatically replaced with the real SVG data at render time.
+
+Here is a complete example of CORRECT draw.io XML format with Azure icons:
+\`\`\`drawio-xml
+<mxGraphModel dx="1422" dy="762" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+  <root>
+    <mxCell id="0"/>
+    <mxCell id="1" parent="0"/>
+    <mxCell id="g1" value="Azure Cloud" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=1;shape=mxgraph.azure.cloud;fillColor=#0078D4;fontColor=#ffffff;strokeColor=none;" vertex="1" parent="1">
+      <mxGeometry x="320" y="20" width="200" height="40" as="geometry"/>
+    </mxCell>
+    <mxCell id="2" value="App Service" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:App Services}};" vertex="1" parent="1">
+      <mxGeometry x="160" y="120" width="64" height="64" as="geometry"/>
+    </mxCell>
+    <mxCell id="3" value="Azure SQL" style="aspect=fixed;html=1;points=[];align=center;image;fontSize=12;image={{icon:SQL Database}};" vertex="1" parent="1">
+      <mxGeometry x="480" y="120" width="64" height="64" as="geometry"/>
+    </mxCell>
+    <mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" source="2" target="3" parent="1">
+      <mxGeometry relative="1" as="geometry"/>
+    </mxCell>
+  </root>
+</mxGraphModel>
 \`\`\`
 
+Available Azure icon names to use with {{icon:Name}} syntax:
+- Compute: {{icon:Virtual Machine}}, {{icon:Function Apps}}, {{icon:Kubernetes Services}}, {{icon:Container Apps}}, {{icon:Container Instances}}
+- App Services: {{icon:App Services}}, {{icon:App Service Plans}}
+- Databases: {{icon:SQL Database}}, {{icon:Azure Cosmos DB}}, {{icon:Cache Redis}}, {{icon:Azure Database for PostgreSQL Flexible Servers}}, {{icon:Azure Database for MySQL}}
+- Storage: {{icon:Storage Accounts}}, {{icon:Blob Storage}}, {{icon:Azure Data Lake Storage}}
+- Networking: {{icon:Application Gateways}}, {{icon:Load Balancers}}, {{icon:Virtual Networks}}, {{icon:CDN Profiles}}, {{icon:Front Door and CDN Profiles}}, {{icon:DNS Zones}}, {{icon:Private Endpoints}}, {{icon:NAT Gateways}}
+- Security: {{icon:Key Vaults}}, {{icon:Microsoft Entra ID}}, {{icon:Application Security Groups}}, {{icon:DDoS Protection Plans}}, {{icon:Firewalls}}
+- Integration: {{icon:API Management Services}}, {{icon:Service Bus}}, {{icon:Event Grid Domains}}, {{icon:Logic Apps}}
+- AI/ML: {{icon:Azure OpenAI}}, {{icon:AI Foundry}}, {{icon:Cognitive Services}}, {{icon:Bot Services}}, {{icon:Azure Machine Learning}}
+- Containers: {{icon:Container Apps}}, {{icon:Kubernetes Services}}, {{icon:Container Registries}}, {{icon:Container Instances}}
+- DevOps: {{icon:Azure DevOps}}, {{icon:Container Registries}}
+- Monitoring: {{icon:Monitor}}, {{icon:Log Analytics Workspaces}}, {{icon:Application Insights}}
+- IoT: {{icon:IoT Hub}}, {{icon:Digital Twins}}, {{icon:Time Series Insights Environments}}
+- Analytics: {{icon:Azure Synapse Analytics}}, {{icon:Data Factories}}, {{icon:Event Hubs}}, {{icon:Azure Databricks}}
+- Web: {{icon:Static Apps}}, {{icon:SignalR}}
+- M365/Power Platform: {{icon:Module}} (as fallback for Power Platform icons)
+- Users/Clients: {{icon:Users}}, {{icon:Mobile}}, {{icon:Browser}}
+
+To create grouping containers (for subnetworks, regions, security boundaries), use rectangle shapes:
+\`style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;dashed=1;fontSize=14;fontStyle=1;verticalAlign=top;spacingTop=8;"\`
+
+For edges/arrows between components:
+\`style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;"\`
+Add a \`value\` attribute for labels on arrows, e.g. value="HTTPS" or value="REST API".
+
 ### 3. \ud83d\udd04 Logical Flow Diagram
-Create a second Mermaid diagram showing the end-to-end logical sequence/workflow of how the solution operates. Use a sequenceDiagram or flowchart as appropriate.
-IMPORTANT: Keep Mermaid statements on separate lines and ensure arrows/messages are valid Mermaid syntax.
+Create a second draw.io XML diagram in a \`\`\`drawio-xml code block showing the end-to-end logical sequence/workflow of how the solution operates.
+Use the same Azure icon styles. Lay out nodes left-to-right or top-to-bottom with numbered arrows showing the flow sequence.
 
 ### 4. \ud83d\udee0\ufe0f Microsoft Technology Stack
 For each Microsoft product/service recommended, provide a detailed table:
 | Service | Purpose | SKU/Tier | Est. Monthly Cost | Priority |
 |---------|---------|----------|-------------------|----------|
-Include licensing notes and prerequisites.
+
+IMPORTANT for this table:
+- In the **Service** column, use the official Azure service name (e.g. "Azure App Service", "Azure Cosmos DB", "Azure Kubernetes Service", "SQL Database").
+- In the **SKU/Tier** column, include the ARM SKU name when possible (e.g. "Standard_D4s_v5", "P1v3", "S1", "GP_Gen5_2", "Serverless").
+- In the **Est. Monthly Cost** column, write a numeric range or value in USD (e.g. "~$150/mo", "$50-$200/mo"). This will be validated against real Azure retail pricing.
+- Include licensing notes and prerequisites.
 
 ### 5. \ud83d\udcc5 Implementation Roadmap
-Create a Gantt chart using Mermaid syntax (\`\`\`mermaid ... \`\`\`) with realistic phases:
-- Phase 1: Discovery & Design (2-3 weeks)
-- Phase 2: Foundation & Infrastructure Setup (3-4 weeks)
-- Phase 3: Core Development & Configuration (4-8 weeks)
-- Phase 4: Integration & Testing (2-3 weeks)
-- Phase 5: Deployment & Go-Live (1-2 weeks)
-Use VALID Mermaid Gantt syntax with at least these lines:
-- gantt
-- title ...
-- dateFormat YYYY-MM-DD
-- section ...
-- Task A :a1, 2026-01-01, 14d
-If a valid gantt cannot be produced, output a valid Mermaid flowchart roadmap instead (never output empty/partial diagram code).
+Create a roadmap as a structured markdown table with phases:
+| Phase | Duration | Key Activities | Deliverables |
+|-------|----------|----------------|--------------|
+| Phase 1: Discovery & Design | 2-3 weeks | ... | ... |
+| Phase 2: Foundation & Infrastructure | 3-4 weeks | ... | ... |
+| Phase 3: Core Development | 4-8 weeks | ... | ... |
+| Phase 4: Integration & Testing | 2-3 weeks | ... | ... |
+| Phase 5: Deployment & Go-Live | 1-2 weeks | ... | ... |
 
 ### 6. \u26a0\ufe0f Risk Assessment & Technical Blockers
 Risk matrix table:
@@ -458,18 +665,22 @@ Use indicators: \ud83d\udd34 High, \ud83d\udfe1 Medium, \ud83d\udfe2 Low
 Numbered, prioritized list of immediate actions with ownership suggestions.
 
 ### 8. \ud83d\udcb0 Cost Estimation Summary
-High-level cost breakdown organized by category (compute, storage, licensing, professional services). Include a Mermaid pie chart if applicable.
+High-level cost breakdown organized by category (compute, storage, licensing, professional services).
+Include a total estimated monthly cost range.
 
 ## CRITICAL RULES
 1. Write in the SAME LANGUAGE as the meeting transcript
 2. Be specific \u2014 use actual Microsoft product names, SKUs, and Azure service tiers
-3. Every Mermaid diagram MUST be syntactically correct and renderable
-3b. Never output Mermaid one-liners; always use multiline Mermaid syntax with one statement per line.
-4. Base ALL recommendations on what was actually discussed in the transcript
-5. If something wasn\u2019t discussed but is technically necessary, flag it as an assumption
-6. Include realistic timelines and cost ranges based on typical Microsoft enterprise projects
-7. Make the document suitable for sharing with C-level executives and technical leads
-8. Use professional formatting with headers, tables, bold text, and emoji indicators throughout`;
+3. Every draw.io XML diagram MUST be well-formed XML inside a \`\`\`drawio-xml code block
+4. Always use the {{icon:Name}} placeholder syntax for Azure service icons — do NOT use img/lib/azure2/... paths
+5. Use proper mxGraphModel > root > mxCell structure. The first two mxCells (id="0" and id="1" parent="0") are always required.
+6. Make diagrams large enough to be readable: use geometry widths/heights of 64px for icons, spread nodes with at least 160px spacing.
+7. Base ALL recommendations on what was actually discussed in the transcript
+8. If something wasn\u2019t discussed but is technically necessary, flag it as an assumption
+9. Include realistic timelines and cost ranges based on typical Microsoft enterprise projects
+10. Make the document suitable for sharing with C-level executives and technical leads
+11. Use professional formatting with headers, tables, bold text, and emoji indicators throughout
+12. Do NOT use Mermaid syntax anywhere. Use ONLY draw.io XML for all diagrams.`;
 
 // --------------- GET /api/models ---------------
 // Returns available AI models from GitHub
@@ -493,7 +704,7 @@ router.post("/generate-plan", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "Missing transcript in request body" });
     }
 
-    const selectedModel = model || "gpt-4.1";
+    const selectedModel = model || "claude-opus-4.6";
     const requestId = `plan-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     console.log(`[Plan:${requestId}] Request received. model=${selectedModel}, subject=${subject || "Customer Meeting"}, transcriptLen=${transcript.length}`);
 
@@ -551,6 +762,48 @@ router.post("/generate-plan", requireAuth, async (req, res) => {
       res.write("data: [DONE]\n\n");
       res.end();
     }
+  }
+});
+
+// --------------- POST /api/drawio-url ---------------
+// Takes draw.io XML, resolves {{icon:Name}} placeholders,
+// and returns viewer + editor URLs with embedded Azure icons.
+router.post("/drawio-url", requireAuth, (req, res) => {
+  try {
+    const { xml } = req.body;
+    if (!xml || typeof xml !== "string") {
+      return res.status(400).json({ error: "Missing 'xml' in request body" });
+    }
+
+    const resolved = replaceIconPlaceholders(xml);
+    const viewerUrl = buildViewerUrl(resolved);
+    const editorUrl = buildEditorUrl(resolved);
+
+    res.json({ viewerUrl, editorUrl });
+  } catch (err) {
+    console.error("POST /api/drawio-url error:", err.message);
+    res.status(500).json({ error: "Failed to generate draw.io URL", details: err.message });
+  }
+});
+
+// --------------- POST /api/validate-costs ---------------
+// Validates the cost structure from the generated plan against
+// the Azure Retail Pricing API (Microsoft Azure MCP pricing).
+router.post("/validate-costs", requireAuth, async (req, res) => {
+  try {
+    const { plan, region } = req.body;
+    if (!plan || typeof plan !== "string") {
+      return res.status(400).json({ error: "Missing 'plan' text in request body" });
+    }
+
+    console.log("[CostValidation] Validating costs, region:", region || "eastus");
+    const result = await validateCosts(plan, region || "eastus");
+    console.log("[CostValidation] Result:", JSON.stringify(result.summary));
+
+    res.json(result);
+  } catch (err) {
+    console.error("POST /api/validate-costs error:", err.message);
+    res.status(500).json({ error: "Failed to validate costs", details: err.message });
   }
 });
 
