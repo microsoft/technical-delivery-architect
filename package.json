@@ -19,7 +19,7 @@
     "azure-iot-provisioning-service": "^1.11.2",
     "azure-iothub": "^1.16.6",
     "dotenv": "^16.4.1",
-    "electron": "^28.0.0",
+    "electron": "^39.8.5",
     "express": "^4.18.2",
     "pako": "^2.1.0"
   }
