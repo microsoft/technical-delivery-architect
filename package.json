@@ -13,7 +13,7 @@
     "@azure/arm-monitor": "^7.0.0",
     "@azure/identity": "^4.13.0",
     "@drawio/mcp": "^1.1.2",
-    "@github/copilot-sdk": "^0.1.15",
+    "@github/copilot-sdk": "^0.1.32",
     "azure-iot-device": "^1.18.4",
     "azure-iot-device-mqtt": "^1.16.4",
     "azure-iot-provisioning-service": "^1.11.2",
