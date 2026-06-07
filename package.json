@@ -2,6 +2,7 @@
   "name": "technical-delivery-architect",
   "version": "1.0.0",
   "description": "Desktop meeting transcription viewer — powered by Work IQ, no app registration needed",
+  "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
