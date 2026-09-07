@@ -230,7 +230,10 @@
         url += "?filter=" + encodeURIComponent(filter);
       }
       const data = await api(url);
-      const text = data.text || "";
+      let text = data.text || "";
+
+      // Work IQ may return text wrapped in a JSON object like {"response":"..."}
+      text = unwrapWorkIQResponse(text);
 
       console.log("[Meetings] Raw Work IQ response:", text);
 
@@ -251,6 +254,32 @@
     }
   }
 
+  /**
+   * Unwrap Work IQ response that may come as JSON with a "response" field,
+   * or with inline markdown footnote URLs like [1](https://...).
+   */
+  function unwrapWorkIQResponse(text) {
+    if (!text) return text;
+
+    // Try to parse as JSON and extract "response" field
+    const trimmed = text.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const obj = JSON.parse(trimmed);
+        if (obj.response) return obj.response;
+        if (obj.text) return obj.text;
+      } catch {
+        // Not valid JSON — might be JSON-like prefix, try to extract
+        const match = trimmed.match(/^\{"response"\s*:\s*"([\s\S]*)"\s*\}$/);
+        if (match) {
+          return match[1].replace(/\\n/g, "\n").replace(/\\"/g, '"');
+        }
+      }
+    }
+
+    return text;
+  }
+
   // ===================== Parse meetings from Work IQ markdown table =====================
   /**
    * Work IQ returns a markdown table like:
@@ -264,7 +293,13 @@
   function parseMeetingsFromText(text) {
     if (!text) return [];
 
-    const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+    // Pre-clean: remove inline footnote URLs like [1](https://...) and standalone (https://...) references
+    let cleaned = text
+      .replace(/\[\d+\]\(https?:\/\/[^)]*\)/g, "")   // [1](url)
+      .replace(/\(https?:\/\/[^)]*\)/g, "")           // (url)
+      .replace(/https?:\/\/\S+/g, "");                 // bare URLs
+
+    const lines = cleaned.split("\n").map((l) => l.trim()).filter(Boolean);
 
     // Find the header row (contains "Subject" or "Title" and "Start")
     let headerIdx = -1;
@@ -327,10 +362,12 @@
     return results;
   }
 
-  /** Split a markdown table row into cells */
+  /** Split a markdown table row into cells, ignoring pipes inside [text](url) links */
   function splitTableRow(row) {
+    // First, strip all markdown links [text](url) to avoid pipes inside URLs breaking the split
+    const stripped = row.replace(/\[[^\]]*\]\([^)]*\)/g, "");
     // Remove leading/trailing pipes and split
-    return row.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+    return stripped.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
   }
 
   /** Clean a cell: remove bold markers, link syntax, etc. */
@@ -339,6 +376,8 @@
       .replace(/\*\*/g, "")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // [text](url) → text
       .replace(/\s*\[\d+\]/g, "")                // [1] footnotes
+      .replace(/\(https?:\/\/[^)]*\)/g, "")      // (url) standalone
+      .replace(/https?:\/\/\S+/g, "")             // bare URLs
       .trim();
   }
 
